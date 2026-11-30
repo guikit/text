@@ -102,7 +102,7 @@ bool TextEngine::AddFallbackFontMemory(keel::ArrayRef<keel::u8> data, bool copyD
         bufPtr = newOwned.data();
     }
     auto* newFace = new keel::font::FontFace();
-    if (!newFace->load(bufPtr, bufSize)) {
+    if (!newFace->load(keel::ByteRef(bufPtr, bufSize)).is_ok()) {
         delete newFace;
         return false;
     }
@@ -184,7 +184,7 @@ bool TextEngine::LoadFontMemory(keel::ArrayRef<keel::u8> data, FontStyle style, 
     }
 
     auto* newFace = new keel::font::FontFace();
-    if (!newFace->load(bufPtr, bufSize)) {
+    if (!newFace->load(keel::ByteRef(bufPtr, bufSize)).is_ok()) {
         delete newFace;
         return false;
     }
@@ -437,21 +437,21 @@ const TextEngine::GlyphEntry& TextEngine::ResolveGlyph(
         const keel::font::RasterOptions rOpts{
             .hinting = ToKeelHinting(hinting),
             .subpixel = subpixel,
-            .subpixelPhase = effPhase,
-            .syntheticBold = rf.synthBold,
-            .syntheticItalic = rf.synthItalic
+            .subpixel_phase = effPhase,
+            .synthetic_bold = rf.synthBold,
+            .synthetic_italic = rf.synthItalic
         };
         keel::font::GlyphBitmap bm{};
         keel::font::RasterScratch* sc = m_backend ? &AsBackendState(m_backend)->scratch : nullptr;
-        if (face->rasterize(glyphIndex, fontSizePx, rOpts, bm, sc)) {
+        if (face->rasterize(glyphIndex, fontSizePx, rOpts, bm, sc).is_ok()) {
             entry.bitmap = keel::move(bm.pixels);
             entry.width = bm.width;
             entry.height = bm.height;
-            entry.strideBytes = bm.strideBytes;
-            entry.bearingX = bm.bearingX;
-            entry.bearingY = bm.bearingY;
-            entry.advancePx = bm.advancePx;
-            entry.isSubpixel = bm.isSubpixel;
+            entry.strideBytes = bm.stride_bytes;
+            entry.bearingX = bm.bearing_x;
+            entry.bearingY = bm.bearing_y;
+            entry.advancePx = bm.advance_px;
+            entry.isSubpixel = bm.is_subpixel;
             entry.empty = bm.empty;
         }
     }
