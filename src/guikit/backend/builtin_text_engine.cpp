@@ -93,24 +93,23 @@ bool TextEngine::AddFallbackFontMemory(keel::ArrayRef<keel::u8> data, bool copyD
     if (!m_backend || data.empty() || m_fallbackFaces.size() >= kMaxFallbackFonts) {
         return false;
     }
-    keel::Array<keel::u8> newOwned;
-    const keel::u8* bufPtr = data.data();
-    const keel::usize bufSize = data.size();
-    if (copyData) {
-        newOwned.resize(bufSize);
-        keel::mem_copy(newOwned.data(), bufPtr, bufSize);
-        bufPtr = newOwned.data();
-    }
     auto* newFace = new keel::font::FontFace();
-    if (!newFace->load(keel::ByteRef(bufPtr, bufSize)).is_ok()) {
+    if (copyData) {
+        keel::Array<keel::u8> owned;
+        owned.resize(data.size());
+        keel::mem_copy(owned.data(), data.data(), data.size());
+        if (!newFace->load_owned(keel::move(owned)).is_ok()) {
+            delete newFace;
+            return false;
+        }
+    } else if (!newFace->load(keel::ByteRef(data.data(), data.size())).is_ok()) {
         delete newFace;
         return false;
     }
     FaceSlot slot{};
     slot.face = newFace;
-    slot.ownedData = keel::move(newOwned);
     slot.staticData = copyData ? nullptr : data.data();
-    slot.staticSize = copyData ? 0u : bufSize;
+    slot.staticSize = copyData ? 0u : data.size();
     slot.currentSizeQ4 = 0u;
     m_fallbackFaces.push_back(keel::move(slot));
     TrimCaches();
@@ -174,17 +173,16 @@ bool TextEngine::LoadFontMemory(keel::ArrayRef<keel::u8> data, FontStyle style, 
     const keel::usize idx = StyleToSlot(style);
     FaceSlot& slot = m_faces[idx];
 
-    keel::Array<keel::u8> newOwned;
-    const keel::u8* bufPtr = data.data();
-    const keel::usize bufSize = data.size();
-    if (copyData) {
-        newOwned.resize(bufSize);
-        keel::mem_copy(newOwned.data(), bufPtr, bufSize);
-        bufPtr = newOwned.data();
-    }
-
     auto* newFace = new keel::font::FontFace();
-    if (!newFace->load(keel::ByteRef(bufPtr, bufSize)).is_ok()) {
+    if (copyData) {
+        keel::Array<keel::u8> owned;
+        owned.resize(data.size());
+        keel::mem_copy(owned.data(), data.data(), data.size());
+        if (!newFace->load_owned(keel::move(owned)).is_ok()) {
+            delete newFace;
+            return false;
+        }
+    } else if (!newFace->load(keel::ByteRef(data.data(), data.size())).is_ok()) {
         delete newFace;
         return false;
     }
@@ -194,9 +192,9 @@ bool TextEngine::LoadFontMemory(keel::ArrayRef<keel::u8> data, FontStyle style, 
         slot.face = nullptr;
     }
     slot.face = newFace;
-    slot.ownedData = keel::move(newOwned);
+    slot.ownedData = keel::Array<keel::u8>{};
     slot.staticData = copyData ? nullptr : data.data();
-    slot.staticSize = copyData ? 0u : bufSize;
+    slot.staticSize = copyData ? 0u : data.size();
     slot.currentSizeQ4 = 0u;
 
     TrimCaches();
