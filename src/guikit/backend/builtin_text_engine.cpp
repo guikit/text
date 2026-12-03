@@ -1,5 +1,4 @@
 #include "guikit/backend/text_engine.hpp"
-#include <cstring>
 #include "guikit/backend/text_compositor.hpp"
 #include "guikit/core/assets.hpp"
 #include "keel/font.h"
