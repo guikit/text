@@ -7,22 +7,24 @@
 
 namespace guikit {
 
-namespace {
-
-struct KeelFontBackendState {
+struct TextEngine::BackendState {
     keel::font::RasterScratch scratch;
 };
 
-[[nodiscard]] inline KeelFontBackendState* AsBackendState(void* ptr) noexcept {
-    return static_cast<KeelFontBackendState*>(ptr);
-}
+struct TextEngine::FaceHandle {
+    keel::font::FontFace face;
+};
 
-[[nodiscard]] inline keel::font::FontFace* AsFontFace(void* ptr) noexcept {
-    return static_cast<keel::font::FontFace*>(ptr);
-}
+namespace {
 
-[[nodiscard]] inline const keel::font::FontFace* AsFontFaceConst(const void* ptr) noexcept {
-    return static_cast<const keel::font::FontFace*>(ptr);
+template <typename T>
+[[nodiscard]] keel::UniquePtr<T> TryMakeUnique() noexcept {
+    keel::Allocator* a = keel::default_allocator();
+    void* mem = a->try_alloc_bytes(sizeof(T), alignof(T));
+    if (!mem) {
+        return nullptr;
+    }
+    return keel::UniquePtr<T>(::new (mem) T(), a);
 }
 
 [[nodiscard]] constexpr keel::font::Hinting ToKeelHinting(FontHinting h) noexcept {
@@ -66,51 +68,39 @@ keel::StringRef TextEngine::BackendName() noexcept {
     return "keel::font";
 }
 
-TextEngine::TextEngine() noexcept {
-    try {
-        m_backend = new KeelFontBackendState();
-    } catch (...) {
-        m_backend = nullptr;
-    }
+TextEngine::TextEngine() noexcept
+    : m_backend(TryMakeUnique<BackendState>()) {
 }
 
 TextEngine::~TextEngine() noexcept {
     TrimCaches();
     ClearFallbackFonts();
     for (auto& slot : m_faces) {
-        if (slot.face != nullptr) {
-            delete AsFontFace(slot.face);
-            slot.face = nullptr;
-        }
-        slot.ownedData = keel::Array<keel::u8>{};
-        slot.staticData = nullptr;
-        slot.staticSize = 0u;
+        slot = FaceSlot{};
     }
-    if (m_backend != nullptr) {
-        delete AsBackendState(m_backend);
-        m_backend = nullptr;
-    }
+    m_backend.reset();
 }
 
 bool TextEngine::AddFallbackFontMemory(keel::ArrayRef<keel::u8> data, bool copyData) {
     if (!m_backend || data.empty() || m_fallbackFaces.size() >= kMaxFallbackFonts) {
         return false;
     }
-    auto* newFace = new keel::font::FontFace();
+    auto newFace = TryMakeUnique<FaceHandle>();
+    if (!newFace) {
+        return false;
+    }
     if (copyData) {
         keel::Array<keel::u8> owned;
         owned.resize(data.size());
         keel::mem_copy(owned.data(), data.data(), data.size());
-        if (!newFace->load_owned(keel::move(owned)).is_ok()) {
-            delete newFace;
+        if (!newFace->face.load_owned(keel::move(owned)).is_ok()) {
             return false;
         }
-    } else if (!newFace->load(keel::ByteRef(data.data(), data.size())).is_ok()) {
-        delete newFace;
+    } else if (!newFace->face.load(keel::ByteRef(data.data(), data.size())).is_ok()) {
         return false;
     }
     FaceSlot slot{};
-    slot.face = newFace;
+    slot.face = keel::move(newFace);
     slot.staticData = copyData ? nullptr : data.data();
     slot.staticSize = copyData ? 0u : data.size();
     slot.currentSizeQ4 = 0u;
@@ -122,15 +112,6 @@ bool TextEngine::AddFallbackFontMemory(keel::ArrayRef<keel::u8> data, bool copyD
 void TextEngine::ClearFallbackFonts() noexcept {
     if (m_fallbackFaces.empty()) {
         return;
-    }
-    for (auto& slot : m_fallbackFaces) {
-        if (slot.face != nullptr) {
-            delete AsFontFace(slot.face);
-            slot.face = nullptr;
-        }
-        slot.ownedData = keel::Array<keel::u8>{};
-        slot.staticData = nullptr;
-        slot.staticSize = 0u;
     }
     m_fallbackFaces.clear();
     TrimCaches();
@@ -147,7 +128,7 @@ bool TextEngine::ResolveCodepointFace(
     if (!primary.slot || !primary.slot->face) {
         return false;
     }
-    const keel::u32 primaryIdx = AsFontFaceConst(primary.slot->face)->glyph_index(codepoint);
+    const keel::u32 primaryIdx = primary.slot->face->face.glyph_index(codepoint);
     if (primaryIdx != 0u) {
         outGlyphIndex = primaryIdx;
         return true;
@@ -155,7 +136,7 @@ bool TextEngine::ResolveCodepointFace(
     for (keel::usize i = 0; i < m_fallbackFaces.size(); ++i) {
         FaceSlot& fb = m_fallbackFaces[i];
         if (!fb.face) continue;
-        const keel::u32 fbIdx = AsFontFaceConst(fb.face)->glyph_index(codepoint);
+        const keel::u32 fbIdx = fb.face->face.glyph_index(codepoint);
         if (fbIdx != 0u) {
             outFace.slot = &fb;
             outFace.slotIndex = keel::as<keel::u8>(kFontStyleCount + i);
@@ -176,25 +157,22 @@ bool TextEngine::LoadFontMemory(keel::ArrayRef<keel::u8> data, FontStyle style, 
     const keel::usize idx = StyleToSlot(style);
     FaceSlot& slot = m_faces[idx];
 
-    auto* newFace = new keel::font::FontFace();
+    auto newFace = TryMakeUnique<FaceHandle>();
+    if (!newFace) {
+        return false;
+    }
     if (copyData) {
         keel::Array<keel::u8> owned;
         owned.resize(data.size());
         keel::mem_copy(owned.data(), data.data(), data.size());
-        if (!newFace->load_owned(keel::move(owned)).is_ok()) {
-            delete newFace;
+        if (!newFace->face.load_owned(keel::move(owned)).is_ok()) {
             return false;
         }
-    } else if (!newFace->load(keel::ByteRef(data.data(), data.size())).is_ok()) {
-        delete newFace;
+    } else if (!newFace->face.load(keel::ByteRef(data.data(), data.size())).is_ok()) {
         return false;
     }
 
-    if (slot.face != nullptr) {
-        delete AsFontFace(slot.face);
-        slot.face = nullptr;
-    }
-    slot.face = newFace;
+    slot.face = keel::move(newFace);
     slot.ownedData = keel::Array<keel::u8>{};
     slot.staticData = copyData ? nullptr : data.data();
     slot.staticSize = copyData ? 0u : data.size();
@@ -250,7 +228,7 @@ bool TextEngine::GetFontMetrics(
         return false;
     }
 
-    const keel::font::FontFace* face = AsFontFaceConst(rf.slot->face);
+    const keel::font::FontFace* face = &rf.slot->face->face;
     const keel::u16 upem = face->units_per_em();
     const keel::i16 asc = face->ascender();
     const keel::i16 desc = face->descender();
@@ -286,23 +264,23 @@ keel::f32 TextEngine::GetKerningPx(
         return 0.0f;
     }
     const ResolvedFace rf = ResolveFace(style);
-    if (!rf.slot) {
+    if (!rf.slot || !rf.slot->face) {
         return 0.0f;
     }
-    const keel::font::FontFace* face = AsFontFaceConst(rf.slot->face);
-    if (!face || !face->has_kerning() || face->units_per_em() == 0u) {
+    const keel::font::FontFace& face = rf.slot->face->face;
+    if (!face.has_kerning() || face.units_per_em() == 0u) {
         return 0.0f;
     }
-    const keel::u32 g1 = face->glyph_index(prevCodepoint);
-    const keel::u32 g2 = face->glyph_index(codepoint);
+    const keel::u32 g1 = face.glyph_index(prevCodepoint);
+    const keel::u32 g2 = face.glyph_index(codepoint);
     if (g1 == 0u || g2 == 0u) {
         return 0.0f;
     }
-    const keel::i32 kernUnits = face->kerning_units(g1, g2);
+    const keel::i32 kernUnits = face.kerning_units(g1, g2);
     if (kernUnits == 0) {
         return 0.0f;
     }
-    const keel::f32 px = keel::as<keel::f32>(kernUnits) * (scaledFontSizePx / keel::as<keel::f32>(face->units_per_em()));
+    const keel::f32 px = keel::as<keel::f32>(kernUnits) * (scaledFontSizePx / keel::as<keel::f32>(face.units_per_em()));
     return UsesSubpixelPhase(hinting) ? px : keel::round(px);
 }
 
@@ -433,7 +411,7 @@ const TextEngine::GlyphEntry& TextEngine::ResolveGlyph(
     entry.empty = true;
 
     if (rf.slot && EnsureFaceSize(*rf.slot, sizeQ4)) {
-        const keel::font::FontFace* face = AsFontFaceConst(rf.slot->face);
+        const keel::font::FontFace* face = &rf.slot->face->face;
         const keel::f32 fontSizePx = keel::as<keel::f32>(sizeQ4) * 0.25f;
         const keel::font::RasterOptions rOpts{
             .hinting = ToKeelHinting(hinting),
@@ -443,7 +421,7 @@ const TextEngine::GlyphEntry& TextEngine::ResolveGlyph(
             .synthetic_italic = rf.synthItalic
         };
         keel::font::GlyphBitmap bm{};
-        keel::font::RasterScratch* sc = m_backend ? &AsBackendState(m_backend)->scratch : nullptr;
+        keel::font::RasterScratch* sc = m_backend ? &m_backend->scratch : nullptr;
         if (face->rasterize(glyphIndex, fontSizePx, rOpts, bm, sc).is_ok()) {
             entry.bitmap = keel::move(bm.pixels);
             entry.width = bm.width;
@@ -518,7 +496,7 @@ Vec2 TextEngine::MeasureText(
         return cachedSize;
     }
 
-    const keel::font::FontFace* face = AsFontFaceConst(rf.slot->face);
+    const keel::font::FontFace* face = &rf.slot->face->face;
     const keel::f32 qSizePx = keel::as<keel::f32>(sizeQ4) * 0.25f;
     const keel::font::Hinting kHint = ToKeelHinting(hinting);
 
@@ -540,7 +518,7 @@ Vec2 TextEngine::MeasureText(
         ResolvedFace glyphFace{};
         keel::u32 glyphIdx = 0u;
         (void)ResolveCodepointFace(cp, rf, glyphFace, glyphIdx);
-        const keel::font::FontFace* activeFace = AsFontFaceConst(glyphFace.slot->face);
+        const keel::font::FontFace* activeFace = &glyphFace.slot->face->face;
         if (glyphFace.slotIndex == prevSlotIndex && activeFace->has_kerning() && prevGlyph != 0u && glyphIdx != 0u) {
             totalAdvance += activeFace->kerning_px(prevGlyph, glyphIdx, scaledFontSizePx, kHint);
         }
@@ -586,7 +564,7 @@ bool TextEngine::DrawText(
         return false;
     }
 
-    const keel::font::FontFace* face = AsFontFaceConst(rf.slot->face);
+    const keel::font::FontFace* face = &rf.slot->face->face;
     const keel::f32 scale = (face->units_per_em() > 0u)
         ? (scaledFontSizePx / keel::as<keel::f32>(face->units_per_em()))
         : 0.0f;
@@ -622,7 +600,7 @@ bool TextEngine::DrawText(
         keel::u32 glyphIdx = 0u;
         (void)ResolveCodepointFace(cp, rf, glyphFace, glyphIdx);
         (void)EnsureFaceSize(*glyphFace.slot, sizeQ4);
-        const keel::font::FontFace* activeFace = AsFontFaceConst(glyphFace.slot->face);
+        const keel::font::FontFace* activeFace = &glyphFace.slot->face->face;
         if (glyphFace.slotIndex == prevSlotIndex && activeFace->has_kerning() && prevGlyph != 0u && glyphIdx != 0u) {
             const keel::i32 kernUnits = activeFace->kerning_units(prevGlyph, glyphIdx);
             if (kernUnits != 0 && activeFace->units_per_em() > 0u) {
@@ -707,7 +685,7 @@ bool TextEngine::DrawTextBox(
         return false;
     }
 
-    const keel::font::FontFace* face = AsFontFaceConst(rf.slot->face);
+    const keel::font::FontFace* face = &rf.slot->face->face;
     const keel::f32 ascPx = (face->units_per_em() > 0u && face->ascender() > 0)
         ? (scaledFontSizePx * keel::as<keel::f32>(face->ascender()) / keel::as<keel::f32>(face->units_per_em()))
         : (scaledFontSizePx * 0.85f);
@@ -743,7 +721,7 @@ void TextEngine::TrimCaches() noexcept {
     m_tail = kNil;
     m_freeHead = kNil;
     if (m_backend != nullptr) {
-        AsBackendState(m_backend)->scratch.release();
+        m_backend->scratch.release();
     }
 }
 

@@ -1,5 +1,4 @@
 #include "guikit/backend/text_engine.hpp"
-#include <cstring>
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_LCD_FILTER_H
@@ -13,12 +12,30 @@ namespace guikit {
 
 namespace {
 
-[[nodiscard]] inline FT_Library AsLibrary(void* ptr) noexcept {
-    return static_cast<FT_Library>(ptr);
+[[nodiscard]] inline FT_Library AsLibrary(const keel::UniquePtr<TextEngine::BackendState>& ptr) noexcept {
+    return reinterpret_cast<FT_Library>(ptr.get());
 }
 
-[[nodiscard]] inline FT_Face AsFace(void* ptr) noexcept {
-    return static_cast<FT_Face>(ptr);
+[[nodiscard]] inline FT_Face AsFace(const keel::UniquePtr<TextEngine::FaceHandle>& ptr) noexcept {
+    return reinterpret_cast<FT_Face>(ptr.get());
+}
+
+[[nodiscard]] inline keel::UniquePtr<TextEngine::BackendState> WrapFtLibrary(FT_Library lib) noexcept {
+    return keel::UniquePtr<TextEngine::BackendState>::from_raw(
+        reinterpret_cast<TextEngine::BackendState*>(lib),
+        +[](void* raw, keel::Allocator*) noexcept {
+            FT_Done_FreeType(static_cast<FT_Library>(raw));
+        }
+    );
+}
+
+[[nodiscard]] inline keel::UniquePtr<TextEngine::FaceHandle> WrapFtFace(FT_Face face) noexcept {
+    return keel::UniquePtr<TextEngine::FaceHandle>::from_raw(
+        reinterpret_cast<TextEngine::FaceHandle*>(face),
+        +[](void* raw, keel::Allocator*) noexcept {
+            FT_Done_Face(static_cast<FT_Face>(raw));
+        }
+    );
 }
 
 [[nodiscard]] constexpr keel::usize StyleToSlot(FontStyle style) noexcept {
@@ -61,7 +78,7 @@ TextEngine::TextEngine() noexcept {
         m_backend = nullptr;
         return;
     }
-    m_backend = lib;
+    m_backend = WrapFtLibrary(lib);
     // Configure 5-tap balanced LCD filter when ClearType subpixel rendering is enabled;
     // on modern Harmony LCD builds this returns FT_Err_Unimplemented_Feature and is safely ignored.
     (void)FT_Library_SetLcdFilter(lib, FT_LCD_FILTER_DEFAULT);
@@ -71,18 +88,12 @@ TextEngine::~TextEngine() noexcept {
     TrimCaches();
     ClearFallbackFonts();
     for (auto& slot : m_faces) {
-        if (slot.face != nullptr) {
-            FT_Done_Face(AsFace(slot.face));
-            slot.face = nullptr;
-        }
+        slot.face.reset();
         slot.ownedData = keel::Array<keel::u8>{};
         slot.staticData = nullptr;
         slot.staticSize = 0;
     }
-    if (m_backend != nullptr) {
-        FT_Done_FreeType(AsLibrary(m_backend));
-        m_backend = nullptr;
-    }
+    m_backend.reset();
 }
 
 bool TextEngine::AddFallbackFontMemory(keel::ArrayRef<keel::u8> data, bool copyData) {
@@ -110,8 +121,8 @@ bool TextEngine::AddFallbackFontMemory(keel::ArrayRef<keel::u8> data, bool copyD
     }
     (void)FT_Select_Charmap(newFace, FT_ENCODING_UNICODE);
     FaceSlot slot{};
-    slot.face = newFace;
     slot.ownedData = keel::move(newOwned);
+    slot.face = WrapFtFace(newFace);
     slot.staticData = copyData ? nullptr : data.data();
     slot.staticSize = copyData ? 0u : bufSize;
     slot.currentSizeQ4 = 0u;
@@ -123,15 +134,6 @@ bool TextEngine::AddFallbackFontMemory(keel::ArrayRef<keel::u8> data, bool copyD
 void TextEngine::ClearFallbackFonts() noexcept {
     if (m_fallbackFaces.empty()) {
         return;
-    }
-    for (auto& slot : m_fallbackFaces) {
-        if (slot.face != nullptr) {
-            FT_Done_Face(AsFace(slot.face));
-            slot.face = nullptr;
-        }
-        slot.ownedData = keel::Array<keel::u8>{};
-        slot.staticData = nullptr;
-        slot.staticSize = 0u;
     }
     m_fallbackFaces.clear();
     TrimCaches();
@@ -200,12 +202,9 @@ bool TextEngine::LoadFontMemory(keel::ArrayRef<keel::u8> data, FontStyle style, 
 
     (void)FT_Select_Charmap(newFace, FT_ENCODING_UNICODE);
 
-    if (slot.face != nullptr) {
-        FT_Done_Face(AsFace(slot.face));
-        slot.face = nullptr;
-    }
-    slot.face = newFace;
+    slot.face.reset();
     slot.ownedData = keel::move(newOwned);
+    slot.face = WrapFtFace(newFace);
     slot.staticData = copyData ? nullptr : data.data();
     slot.staticSize = copyData ? 0u : bufSize;
     slot.currentSizeQ4 = 0u;

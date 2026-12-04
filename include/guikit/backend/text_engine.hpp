@@ -6,6 +6,7 @@
 #include "keel/hash_map.h"
 #include "keel/memory.h"
 #include "keel/ref.h"
+#include "keel/smart_ptr.h"
 
 namespace guikit {
 
@@ -20,6 +21,9 @@ namespace guikit {
 /// Never leaks third-party headers into public `include/guikit/` headers.
 class TextEngine {
 public:
+    struct BackendState;
+    struct FaceHandle;
+
     /// Vertical typographic metrics for a resolved font face at a specific pixel size.
     struct FontMetrics {
         keel::f32 ascentPx{0.0f};
@@ -172,8 +176,8 @@ private:
     };
 
     struct FaceSlot {
-        void* face{nullptr};
         keel::Array<keel::u8> ownedData;
+        keel::UniquePtr<FaceHandle> face{};
         const keel::u8* staticData{nullptr};
         keel::usize staticSize{0};
         keel::u16 currentSizeQ4{0};
@@ -328,7 +332,7 @@ private:
         e.valid = true;
     }
 
-    void* m_backend{nullptr};
+    keel::UniquePtr<BackendState> m_backend{};
     keel::StaticArray<FaceSlot, kFontStyleCount> m_faces{};
     keel::Array<FaceSlot> m_fallbackFaces;
 
