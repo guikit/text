@@ -6,6 +6,12 @@ Uses the built-in zero-dependency C++20 **`keel::font`** TrueType/OpenType raste
 
 Shared by both GuiKit's own GPU backend (`guikit::native` / OpenGL ES 3.0 / WebGL2 glyph atlas) and the optional CPU vector backend (`guikit::sdl` / `ThorCanvas`) without leaking FreeType or STL types into public headers.
 
+## SAST Tools
+
+[![PVS-Studio](https://img.shields.io/badge/PVS--Studio-SAST%20Verified-01a8e5?style=for-the-badge)](https://pvs-studio.com/pvs-studio/?utm_source=website&utm_medium=github&utm_campaign=open_source)
+
+[PVS-Studio](https://pvs-studio.com/pvs-studio/?utm_source=website&utm_medium=github&utm_campaign=open_source) - static code analyzer for Enterprise (C, C++, C#, Go, and Java) and Web (JS and TS) development.
+
 ## CMake Usage
 
 ```cmake
