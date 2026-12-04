@@ -67,7 +67,11 @@ keel::StringRef TextEngine::BackendName() noexcept {
 }
 
 TextEngine::TextEngine() noexcept {
-    m_backend = new KeelFontBackendState();
+    try {
+        m_backend = new KeelFontBackendState();
+    } catch (...) {
+        m_backend = nullptr;
+    }
 }
 
 TextEngine::~TextEngine() noexcept {
