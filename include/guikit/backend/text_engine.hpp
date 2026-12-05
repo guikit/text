@@ -202,16 +202,10 @@ private:
                    slotIndex == o.slotIndex &&
                    flags == o.flags;
         }
-    };
 
-    struct GlyphKeyHash {
-        keel::u64 operator()(const GlyphKey& k) const noexcept {
-            keel::u64 h = keel::as<keel::u64>(k.glyphIndex);
-            h ^= (keel::as<keel::u64>(k.sizeQ4) |
-                  (keel::as<keel::u64>(k.slotIndex) << 16) |
-                  (keel::as<keel::u64>(k.flags) << 24)) * 0x9e3779b97f4a7c15ULL;
-            h ^= h >> 33;
-            return h * 0xff51afd7ed558ccdULL;
+        template <typename H>
+        friend constexpr void keel_hash(H& h, const GlyphKey& k) noexcept {
+            h.add(k.glyphIndex, k.sizeQ4, k.slotIndex, k.flags);
         }
     };
 
@@ -262,17 +256,7 @@ private:
         FontStyle style,
         FontHinting hinting
     ) noexcept {
-        keel::u64 h = 14695981039346656037ULL;
-        for (keel::usize i = 0u; i < text.size(); ++i) {
-            h ^= keel::as<keel::u8>(text[i]);
-            h *= 1099511628211ULL;
-        }
-        const keel::u64 meta = keel::as<keel::u64>(sizeQ4) |
-            (keel::as<keel::u64>(style) << 16) |
-            (keel::as<keel::u64>(hinting) << 24);
-        h ^= meta * 0x9e3779b97f4a7c15ULL;
-        h ^= h >> 33;
-        return h * 0xff51afd7ed558ccdULL;
+        return keel::hash_u64(keel::hash_args(text, sizeQ4, style, hinting));
     }
 
     [[nodiscard]] bool LookupMeasureCache(
@@ -337,7 +321,7 @@ private:
     keel::Array<FaceSlot> m_fallbackFaces;
 
     keel::Array<GlyphNode> m_glyphNodes;
-    keel::HashMap<GlyphKey, keel::u32, GlyphKeyHash> m_glyphMap;
+    keel::HashMap<GlyphKey, keel::u32> m_glyphMap;
     keel::Array<MeasureCacheEntry> m_measureCache;
     keel::usize m_totalGlyphBytes{0};
     keel::u32 m_head{kNil};
