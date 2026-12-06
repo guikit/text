@@ -269,12 +269,28 @@ bool TextEngine::GetFontMetrics(
         outMetrics.descentPx = keel::as<keel::f32>(-face->size->metrics.descender) / 64.0f;
         outMetrics.lineHeightPx = scaledFontSizePx * 1.25f;
     }
-    const keel::u32 capIdx = FT_Get_Char_Index(face, keel::as<keel::u32>('H'));
-    if (capIdx != 0u) {
-        const GlyphEntry& capG = ResolveGlyph(rf, capIdx, sizeQ4, hinting, false, 0u);
-        outMetrics.capHeightPx = (capG.bearingY > 0) ? keel::as<keel::f32>(capG.bearingY) : (scaledFontSizePx * 0.72f);
+    const keel::u8 hintBits = keel::as<keel::u8>(hinting);
+    if (rf.slot->capCacheValid && rf.slot->capCacheSizeQ4 == sizeQ4 && rf.slot->capCacheHinting == hintBits) {
+        outMetrics.capHeightPx = rf.slot->capCacheBearingYPx;
     } else {
-        outMetrics.capHeightPx = scaledFontSizePx * 0.72f;
+        const keel::u32 capIdx = FT_Get_Char_Index(face, keel::as<keel::u32>('H'));
+        if (capIdx != 0u) {
+            const GlyphEntry& capG = ResolveGlyph(rf, capIdx, sizeQ4, hinting, false, 0u);
+            const keel::f32 capH = (!capG.empty && capG.height > 0u)
+                ? keel::as<keel::f32>(capG.height)
+                : (scaledFontSizePx * 0.72f);
+            const keel::f32 capBearing = (capG.bearingY > 0)
+                ? keel::as<keel::f32>(capG.bearingY)
+                : (scaledFontSizePx * 0.72f);
+            rf.slot->capCacheSizeQ4 = sizeQ4;
+            rf.slot->capCacheHinting = hintBits;
+            rf.slot->capCacheHeightPx = capH;
+            rf.slot->capCacheBearingYPx = capBearing;
+            rf.slot->capCacheValid = true;
+            outMetrics.capHeightPx = capBearing;
+        } else {
+            outMetrics.capHeightPx = scaledFontSizePx * 0.72f;
+        }
     }
     return true;
 }
@@ -618,7 +634,7 @@ Vec2 TextEngine::MeasureText(
         ? (scaledFontSizePx * keel::as<keel::f32>(face->ascender - face->descender) / keel::as<keel::f32>(face->units_per_EM))
         : (scaledFontSizePx * 1.25f);
     const Vec2 result{totalAdvance, glyphBoxH};
-    StoreMeasureCache(text, scaledFontSizePx, style, hinting, cacheHash, cacheSlot, result);
+    StoreMeasureCache(text, scaledFontSizePx, sizeQ4, style, hinting, cacheHash, cacheSlot, result);
     return result;
 }
 
@@ -768,17 +784,31 @@ bool TextEngine::DrawTextBox(
 
     // Measure cap-height ('H') for optically centered vertical placement inside buttons/inputs/tabs
     const FontHinting effHint = TextCompositor::ResolveEffectiveHinting(settings.hinting, canvasScale);
-    const keel::u32 capIdx = FT_Get_Char_Index(face, keel::as<keel::u32>('H'));
-    const GlyphEntry& capGlyph = ResolveGlyph(rf, capIdx, sizeQ4, effHint, false, 0u);
-    const keel::f32 capH = (!capGlyph.empty && capGlyph.height > 0u)
-        ? keel::as<keel::f32>(capGlyph.height)
-        : (scaledFontSizePx * 0.72f);
-    const keel::f32 capBearingY = (!capGlyph.empty && capGlyph.bearingY > 0)
-        ? keel::as<keel::f32>(capGlyph.bearingY)
-        : capH;
+    const keel::u8 hintBits = keel::as<keel::u8>(effHint);
+    keel::f32 capH = scaledFontSizePx * 0.72f;
+    keel::f32 capBearingY = capH;
+    if (rf.slot->capCacheValid && rf.slot->capCacheSizeQ4 == sizeQ4 && rf.slot->capCacheHinting == hintBits) {
+        capH = rf.slot->capCacheHeightPx;
+        capBearingY = rf.slot->capCacheBearingYPx;
+    } else {
+        const keel::u32 capIdx = FT_Get_Char_Index(face, keel::as<keel::u32>('H'));
+        const GlyphEntry& capGlyph = ResolveGlyph(rf, capIdx, sizeQ4, effHint, false, 0u);
+        capH = (!capGlyph.empty && capGlyph.height > 0u)
+            ? keel::as<keel::f32>(capGlyph.height)
+            : (scaledFontSizePx * 0.72f);
+        capBearingY = (!capGlyph.empty && capGlyph.bearingY > 0)
+            ? keel::as<keel::f32>(capGlyph.bearingY)
+            : capH;
+        rf.slot->capCacheSizeQ4 = sizeQ4;
+        rf.slot->capCacheHinting = hintBits;
+        rf.slot->capCacheHeightPx = capH;
+        rf.slot->capCacheBearingYPx = capBearingY;
+        rf.slot->capCacheValid = true;
+    }
 
-    const keel::f32 totalW = MeasureText(text, scaledFontSizePx, style, effHint).x;
-    const keel::f32 startX = boundsPx.x + (boundsPx.w - totalW) * alignX;
+    const keel::f32 startX = (alignX > 0.0f)
+        ? (boundsPx.x + (boundsPx.w - MeasureText(text, scaledFontSizePx, style, effHint).x) * alignX)
+        : boundsPx.x;
     const keel::f32 baselineY = boundsPx.y + (boundsPx.h - capH) * alignY + capBearingY;
     const keel::f32 topY = baselineY - ascPx;
 
@@ -793,6 +823,12 @@ void TextEngine::TrimCaches() noexcept {
     m_glyphMap = {};
     m_glyphNodes = {};
     m_measureCache = {};
+    for (auto& slot : m_faces) {
+        slot.capCacheValid = false;
+    }
+    for (auto& slot : m_fallbackFaces) {
+        slot.capCacheValid = false;
+    }
     m_totalGlyphBytes = 0u;
     m_head = kNil;
     m_tail = kNil;

@@ -159,7 +159,7 @@ private:
     static constexpr keel::usize kMaxFallbackFonts = 16u;
     static constexpr keel::usize kMaxGlyphEntries = 4096u;
     static constexpr keel::usize kMaxGlyphBytes = 4u * 1024u * 1024u;
-    static constexpr keel::usize kMeasureCacheSlots = 1024u;
+    static constexpr keel::usize kMeasureCacheSlots = 2048u;
     static constexpr keel::usize kMeasureCacheMaxInlineBytes = 128u;
     static constexpr keel::u32 kNil = 0xFFFFFFFFu;
 
@@ -168,10 +168,12 @@ private:
         keel::f32 scaledFontSizePx{0.0f};
         keel::f32 width{0.0f};
         keel::f32 height{0.0f};
+        keel::u16 sizeQ4{0};
         keel::u8 style{0};
         keel::u8 hinting{0};
         keel::u8 len{0};
         bool valid{false};
+        bool evictSecond{false};
         char text[kMeasureCacheMaxInlineBytes]{};
     };
 
@@ -181,6 +183,11 @@ private:
         const keel::u8* staticData{nullptr};
         keel::usize staticSize{0};
         keel::u16 currentSizeQ4{0};
+        keel::u16 capCacheSizeQ4{0};
+        keel::u8 capCacheHinting{0xFFu};
+        bool capCacheValid{false};
+        keel::f32 capCacheHeightPx{0.0f};
+        keel::f32 capCacheBearingYPx{0.0f};
     };
 
     struct ResolvedFace {
@@ -273,18 +280,23 @@ private:
             return false;
         }
         outHash = HashMeasureKey(text, sizeQ4, style, hinting);
-        outSlot = keel::as<keel::usize>(outHash & (kMeasureCacheSlots - 1u));
+        const keel::usize setBase = keel::as<keel::usize>(outHash & (kMeasureCacheSlots - 1u)) & ~keel::usize{1u};
+        outSlot = setBase;
         if (m_measureCache.empty()) {
             return false;
         }
-        const MeasureCacheEntry& e = m_measureCache[outSlot];
-        if (e.valid && e.hash == outHash && e.len == text.size() &&
-            e.style == keel::as<keel::u8>(style) &&
-            e.hinting == keel::as<keel::u8>(hinting) &&
-            e.scaledFontSizePx == scaledFontSizePx &&
-            keel::StringRef(e.text, e.len) == text) {
-            outSize = {e.width, e.height};
-            return true;
+        const keel::u8 styleBits = keel::as<keel::u8>(style);
+        const keel::u8 hintBits = keel::as<keel::u8>(hinting);
+        for (keel::usize way = 0u; way < 2u; ++way) {
+            const MeasureCacheEntry& e = m_measureCache[setBase + way];
+            if (e.valid && e.hash == outHash && e.sizeQ4 == sizeQ4 && e.len == text.size() &&
+                e.style == styleBits && e.hinting == hintBits &&
+                e.scaledFontSizePx == scaledFontSizePx &&
+                keel::StringRef(e.text, e.len) == text) {
+                outSlot = setBase + way;
+                outSize = {e.width, e.height};
+                return true;
+            }
         }
         return false;
     }
@@ -292,6 +304,7 @@ private:
     void StoreMeasureCache(
         keel::StringRef text,
         keel::f32 scaledFontSizePx,
+        keel::u16 sizeQ4,
         FontStyle style,
         FontHinting hinting,
         keel::u64 hash,
@@ -304,11 +317,24 @@ private:
         if (m_measureCache.empty()) {
             m_measureCache.resize(kMeasureCacheSlots);
         }
-        MeasureCacheEntry& e = m_measureCache[slot];
+        const keel::usize setBase = slot & ~keel::usize{1u};
+        MeasureCacheEntry& e0 = m_measureCache[setBase];
+        MeasureCacheEntry& e1 = m_measureCache[setBase + 1u];
+        keel::usize targetSlot = setBase;
+        if (!e0.valid) {
+            targetSlot = setBase;
+        } else if (!e1.valid) {
+            targetSlot = setBase + 1u;
+        } else {
+            e0.evictSecond = !e0.evictSecond;
+            targetSlot = e0.evictSecond ? (setBase + 1u) : setBase;
+        }
+        MeasureCacheEntry& e = m_measureCache[targetSlot];
         e.hash = hash;
         e.scaledFontSizePx = scaledFontSizePx;
         e.width = size.x;
         e.height = size.y;
+        e.sizeQ4 = sizeQ4;
         e.style = keel::as<keel::u8>(style);
         e.hinting = keel::as<keel::u8>(hinting);
         e.len = keel::as<keel::u8>(text.size());
