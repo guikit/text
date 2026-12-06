@@ -275,6 +275,39 @@ int main() {
             CHECK(capRowPeak >= 190u);
         }
 
+        // Verify 7.00px (70%) and 7.50px (75%) digits: crisp '7' top bar and symmetric top/bottom arches on '0' and '8'
+        for (const keel::f32 tinyPx : {7.00f, 7.50f}) {
+            TextEngine::RasterizedGlyph g7{};
+            CHECK(engine.RasterizeCodepoint(keel::as<keel::u32>('7'), tinyPx, FontStyle::Regular, FontHinting::Light, false, 0u, g7));
+            CHECK(!g7.empty && g7.height >= 5u);
+            keel::u8 top7 = 0u;
+            for (keel::u32 x = 0u; x < g7.width; ++x) {
+                if (g7.bitmap[x] > top7) top7 = g7.bitmap[x];
+            }
+            CHECK(top7 >= 200u);
+
+            for (const char symCh : {'0', '8'}) {
+                TextEngine::RasterizedGlyph gs{};
+                CHECK(engine.RasterizeCodepoint(keel::as<keel::u32>(symCh), tinyPx, FontStyle::Regular, FontHinting::Light, false, 0u, gs));
+                CHECK(!gs.empty && gs.height >= 5u);
+                const keel::u32 firstInkRow = (gs.height > 5u && gs.bitmap[gs.width / 2u] < 40u) ? 1u : 0u;
+                const keel::u32 lastInkRow = (gs.height - 1u > firstInkRow && gs.bitmap[(gs.height - 1u) * gs.strideBytes + gs.width / 2u] < 40u)
+                    ? (gs.height - 2u)
+                    : (gs.height - 1u);
+                keel::u8 topArchPeak = 0u;
+                keel::u8 botArchPeak = 0u;
+                for (keel::u32 x = 0u; x < gs.width; ++x) {
+                    const keel::u8 tv = gs.bitmap[firstInkRow * gs.strideBytes + x];
+                    const keel::u8 bv = gs.bitmap[lastInkRow * gs.strideBytes + x];
+                    if (tv > topArchPeak) topArchPeak = tv;
+                    if (bv > botArchPeak) botArchPeak = bv;
+                }
+                CHECK(topArchPeak >= 140u);
+                const keel::i32 diff = keel::abs(keel::as<keel::i32>(topArchPeak) - keel::as<keel::i32>(botArchPeak));
+                CHECK(diff <= 28);
+            }
+        }
+
         for (FontStyle st : {FontStyle::Regular, FontStyle::Monospace}) {
             keel::f32 prevCap = 0.0f;
             for (keel::i32 q4 = 32; q4 <= 80; ++q4) {
