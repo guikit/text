@@ -253,6 +253,39 @@ int main() {
         const Vec2 m3 = engine.MeasureText("Theme Studio — Palette × Chrome", 14.0f, FontStyle::Regular, FontHinting::Light);
         CHECK(m3.x == m1.x && m3.y == m1.y);
     }
+
+    // 10. Fractional 10.50px (105% small subtitle) digit top-bar crispness & monotonic cap-height scaling
+    {
+        TextEngine::RasterizedGlyph capH{};
+        CHECK(engine.RasterizeCodepoint(keel::as<keel::u32>('H'), 10.50f, FontStyle::Regular, FontHinting::Light, false, 0u, capH));
+        CHECK(!capH.empty && capH.bearingY >= 8);
+
+        for (const char ch : {'7', '5', '8', '6'}) {
+            TextEngine::RasterizedGlyph dg{};
+            CHECK(engine.RasterizeCodepoint(keel::as<keel::u32>(ch), 10.50f, FontStyle::Regular, FontHinting::Light, false, 0u, dg));
+            CHECK(!dg.empty && dg.height >= 8u && dg.width >= 4u && dg.bearingY >= capH.bearingY);
+            const keel::u32 capRow = keel::as<keel::u32>(dg.bearingY - capH.bearingY);
+            CHECK(capRow < dg.height);
+            keel::u8 capRowPeak = 0u;
+            for (keel::u32 x = 0u; x < dg.width; ++x) {
+                const keel::u8 v = dg.bitmap[capRow * dg.strideBytes + x];
+                if (v > capRowPeak) capRowPeak = v;
+            }
+            // Cap-height row must have crisp solid coverage (not crushed 0.48px half-alpha)
+            CHECK(capRowPeak >= 190u);
+        }
+
+        for (FontStyle st : {FontStyle::Regular, FontStyle::Monospace}) {
+            keel::f32 prevCap = 0.0f;
+            for (keel::i32 q4 = 32; q4 <= 80; ++q4) {
+                TextEngine::FontMetrics fm{};
+                CHECK(engine.GetFontMetrics(keel::as<keel::f32>(q4) * 0.25f, st, FontHinting::Light, fm));
+                CHECK(fm.capHeightPx >= prevCap);
+                prevCap = fm.capHeightPx;
+            }
+        }
+    }
+
     engine.TrimCaches();
     CHECK(engine.GetCachedGlyphCount() == 0u);
 #endif
