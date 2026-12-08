@@ -311,10 +311,10 @@ int main() {
         for (FontStyle st : {FontStyle::Regular, FontStyle::Monospace}) {
             keel::f32 prevCap = 0.0f;
             for (keel::i32 q4 = 32; q4 <= 80; ++q4) {
-                TextEngine::FontMetrics fm{};
-                CHECK(engine.GetFontMetrics(keel::as<keel::f32>(q4) * 0.25f, st, FontHinting::Light, fm));
-                CHECK(fm.capHeightPx >= prevCap);
-                prevCap = fm.capHeightPx;
+                TextEngine::FontMetrics stepFm{};
+                CHECK(engine.GetFontMetrics(keel::as<keel::f32>(q4) * 0.25f, st, FontHinting::Light, stepFm));
+                CHECK(stepFm.capHeightPx >= prevCap);
+                prevCap = stepFm.capHeightPx;
             }
         }
     }

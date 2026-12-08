@@ -321,13 +321,13 @@ private:
         MeasureCacheEntry& e0 = m_measureCache[setBase];
         MeasureCacheEntry& e1 = m_measureCache[setBase + 1u];
         keel::usize targetSlot = setBase;
-        if (!e0.valid) {
-            targetSlot = setBase;
-        } else if (!e1.valid) {
-            targetSlot = setBase + 1u;
-        } else {
-            e0.evictSecond = !e0.evictSecond;
-            targetSlot = e0.evictSecond ? (setBase + 1u) : setBase;
+        if (e0.valid) {
+            if (!e1.valid) {
+                targetSlot = setBase + 1u;
+            } else {
+                e0.evictSecond = !e0.evictSecond;
+                targetSlot = e0.evictSecond ? (setBase + 1u) : setBase;
+            }
         }
         MeasureCacheEntry& e = m_measureCache[targetSlot];
         e.hash = hash;
