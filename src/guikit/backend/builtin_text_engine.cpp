@@ -320,7 +320,7 @@ bool TextEngine::RasterizeCodepoint(
     const keel::u16 sizeQ4 = QuantizeSizeQ4(scaledFontSizePx);
     ResolvedFace glyphFace{};
     keel::u32 glyphIdx = 0u;
-    (void)ResolveCodepointFace(codepoint, rf, glyphFace, glyphIdx);
+    keel::discard(ResolveCodepointFace(codepoint, rf, glyphFace, glyphIdx));
     if (!glyphFace.slot || !EnsureFaceSize(*glyphFace.slot, sizeQ4)) {
         return false;
     }
@@ -533,7 +533,7 @@ Vec2 TextEngine::MeasureText(
         }
         ResolvedFace glyphFace{};
         keel::u32 glyphIdx = 0u;
-        (void)ResolveCodepointFace(cp, rf, glyphFace, glyphIdx);
+        keel::discard(ResolveCodepointFace(cp, rf, glyphFace, glyphIdx));
         const keel::font::FontFace* activeFace = &glyphFace.slot->face->face;
         if (glyphFace.slotIndex == prevSlotIndex && activeFace->has_kerning() && prevGlyph != 0u && glyphIdx != 0u) {
             totalAdvance += activeFace->kerning_px(prevGlyph, glyphIdx, scaledFontSizePx, kHint);
@@ -614,8 +614,8 @@ bool TextEngine::DrawText(
 
         ResolvedFace glyphFace{};
         keel::u32 glyphIdx = 0u;
-        (void)ResolveCodepointFace(cp, rf, glyphFace, glyphIdx);
-        (void)EnsureFaceSize(*glyphFace.slot, sizeQ4);
+        keel::discard(ResolveCodepointFace(cp, rf, glyphFace, glyphIdx));
+        keel::discard(EnsureFaceSize(*glyphFace.slot, sizeQ4));
         const keel::font::FontFace* activeFace = &glyphFace.slot->face->face;
         if (glyphFace.slotIndex == prevSlotIndex && activeFace->has_kerning() && prevGlyph != 0u && glyphIdx != 0u) {
             const keel::i32 kernUnits = activeFace->kerning_units(prevGlyph, glyphIdx);
@@ -769,7 +769,7 @@ void TextEngine::EvictTail() noexcept {
     GlyphNode& victim = m_glyphNodes[slot];
     const keel::usize oldBytes = victim.entry.bitmap.capacity();
     m_totalGlyphBytes = (m_totalGlyphBytes >= oldBytes) ? (m_totalGlyphBytes - oldBytes) : 0u;
-    (void)m_glyphMap.remove(victim.key);
+    keel::discard(m_glyphMap.remove(victim.key));
     Detach(slot);
     victim.entry.bitmap = keel::Array<keel::u8>{};
     victim.next = m_freeHead;

@@ -81,7 +81,7 @@ TextEngine::TextEngine() noexcept {
     m_backend = WrapFtLibrary(lib);
     // Configure 5-tap balanced LCD filter when ClearType subpixel rendering is enabled;
     // on modern Harmony LCD builds this returns FT_Err_Unimplemented_Feature and is safely ignored.
-    (void)FT_Library_SetLcdFilter(lib, FT_LCD_FILTER_DEFAULT);
+    keel::discard(FT_Library_SetLcdFilter(lib, FT_LCD_FILTER_DEFAULT));
 }
 
 TextEngine::~TextEngine() noexcept {
@@ -119,7 +119,7 @@ bool TextEngine::AddFallbackFontMemory(keel::ArrayRef<keel::u8> data, bool copyD
     if (err != 0 || !newFace) {
         return false;
     }
-    (void)FT_Select_Charmap(newFace, FT_ENCODING_UNICODE);
+    keel::discard(FT_Select_Charmap(newFace, FT_ENCODING_UNICODE));
     FaceSlot slot{};
     slot.ownedData = keel::move(newOwned);
     slot.face = WrapFtFace(newFace);
@@ -200,7 +200,7 @@ bool TextEngine::LoadFontMemory(keel::ArrayRef<keel::u8> data, FontStyle style, 
         return false;
     }
 
-    (void)FT_Select_Charmap(newFace, FT_ENCODING_UNICODE);
+    keel::discard(FT_Select_Charmap(newFace, FT_ENCODING_UNICODE));
 
     slot.face.reset();
     slot.ownedData = keel::move(newOwned);
@@ -350,7 +350,7 @@ bool TextEngine::RasterizeCodepoint(
     const keel::u16 sizeQ4 = QuantizeSizeQ4(scaledFontSizePx);
     ResolvedFace glyphFace{};
     keel::u32 glyphIdx = 0u;
-    (void)ResolveCodepointFace(codepoint, rf, glyphFace, glyphIdx);
+    keel::discard(ResolveCodepointFace(codepoint, rf, glyphFace, glyphIdx));
     if (!glyphFace.slot || !EnsureFaceSize(*glyphFace.slot, sizeQ4)) {
         return false;
     }
@@ -615,8 +615,8 @@ Vec2 TextEngine::MeasureText(
         }
         ResolvedFace glyphFace{};
         keel::u32 glyphIdx = 0u;
-        (void)ResolveCodepointFace(cp, rf, glyphFace, glyphIdx);
-        (void)EnsureFaceSize(*glyphFace.slot, sizeQ4);
+        keel::discard(ResolveCodepointFace(cp, rf, glyphFace, glyphIdx));
+        keel::discard(EnsureFaceSize(*glyphFace.slot, sizeQ4));
         FT_Face activeFace = AsFace(glyphFace.slot->face);
         if (glyphFace.slotIndex == prevSlotIndex && FT_HAS_KERNING(activeFace) != 0 && prevGlyph != 0u && glyphIdx != 0u) {
             FT_Vector kern{};
@@ -699,8 +699,8 @@ bool TextEngine::DrawText(
 
         ResolvedFace glyphFace{};
         keel::u32 glyphIdx = 0u;
-        (void)ResolveCodepointFace(cp, rf, glyphFace, glyphIdx);
-        (void)EnsureFaceSize(*glyphFace.slot, sizeQ4);
+        keel::discard(ResolveCodepointFace(cp, rf, glyphFace, glyphIdx));
+        keel::discard(EnsureFaceSize(*glyphFace.slot, sizeQ4));
         FT_Face activeFace = AsFace(glyphFace.slot->face);
         if (glyphFace.slotIndex == prevSlotIndex && FT_HAS_KERNING(activeFace) != 0 && prevGlyph != 0u && glyphIdx != 0u) {
             FT_Vector kern{};
@@ -843,7 +843,7 @@ void TextEngine::EvictTail() noexcept {
     GlyphNode& victim = m_glyphNodes[slot];
     const keel::usize oldBytes = victim.entry.bitmap.capacity();
     m_totalGlyphBytes = (m_totalGlyphBytes >= oldBytes) ? (m_totalGlyphBytes - oldBytes) : 0u;
-    (void)m_glyphMap.remove(victim.key);
+    keel::discard(m_glyphMap.remove(victim.key));
     Detach(slot);
     victim.entry.bitmap = keel::Array<keel::u8>{};
     victim.next = m_freeHead;
