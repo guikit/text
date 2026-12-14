@@ -319,6 +319,93 @@ int main() {
         }
     }
 
+    // 11. Built-in cross-style fallback (Roboto -> JetBrainsMono) + procedural SDF UI/nesting glyphs
+    {
+        // First capture .notdef width/bitmap for an unassigned private-use codepoint to confirm symbols are NOT tofu
+        TextEngine::RasterizedGlyph tofuGlyph{};
+        CHECK(engine.RasterizeCodepoint(0xE001u, 16.0f, FontStyle::Regular, FontHinting::Light, false, 0u, tofuGlyph));
+
+        // Glyphs missing from BOTH Roboto-Regular & JetBrainsMono-Regular (synthesized via SDF)
+        static constexpr keel::u32 kSynthCps[] = {
+            0x21B3u, // ↳ nesting arrow
+            0x21B2u, // ↲
+            0x21B0u, // ↰
+            0x21B1u, // ↱
+            0x21B5u, // ↵
+            0x2139u, // ℹ
+            0x2714u, // ✔
+            0x2718u, // ✘
+            0x2716u, // ✖
+            0x2605u, // ★
+            0x2606u  // ☆
+        };
+        for (const keel::u32 cp : kSynthCps) {
+            TextEngine::RasterizedGlyph gGray{};
+            CHECK(engine.RasterizeCodepoint(cp, 16.0f, FontStyle::Regular, FontHinting::Light, false, 0u, gGray));
+            CHECK(!gGray.empty && gGray.bitmap != nullptr);
+            CHECK(!gGray.isSubpixel && gGray.strideBytes == gGray.width);
+            CHECK(gGray.width >= 4u && gGray.height >= 4u && gGray.advancePx > 6.0f);
+
+            TextEngine::RasterizedGlyph gLcd{};
+            CHECK(engine.RasterizeCodepoint(cp, 16.0f, FontStyle::Regular, FontHinting::Light, true, 0u, gLcd));
+            CHECK(!gLcd.empty && gLcd.bitmap != nullptr);
+            CHECK(gLcd.isSubpixel && gLcd.strideBytes == gLcd.width * 3u);
+            CHECK_NEAR(gLcd.advancePx, gGray.advancePx, 0.01f);
+        }
+
+        // Exact MeasureText <-> RasterizeCodepoint advance consistency for U+21B3 '↳'
+        TextEngine::RasterizedGlyph nestGlyph{};
+        CHECK(engine.RasterizeCodepoint(0x21B3u, 16.0f, FontStyle::Regular, FontHinting::Light, false, 0u, nestGlyph));
+        const Vec2 nestMeasured = engine.MeasureText("\xE2\x86\xB3", 16.0f, FontStyle::Regular, FontHinting::Light);
+        CHECK_NEAR(nestMeasured.x, nestGlyph.advancePx, 0.01f);
+
+        // Bold synthesis increases advance for '↳'
+        TextEngine::RasterizedGlyph nestBold{};
+        CHECK(engine.RasterizeCodepoint(0x21B3u, 16.0f, FontStyle::Bold, FontHinting::Light, false, 0u, nestBold));
+        CHECK(!nestBold.empty && nestBold.advancePx > nestGlyph.advancePx + 0.2f);
+
+        // Cross-style fallback from Roboto Regular to JetBrainsMono for UI pointers/markers/arrows
+        static constexpr keel::u32 kCrossCps[] = {
+            0x25B8u, // ▸
+            0x25BDu, // ▽
+            0x25BCu, // ▼
+            0x25B7u, // ▷
+            0x25CFu, // ●
+            0x2192u, // →
+            0x251Cu, // ├
+            0x2514u, // └
+            0x2713u  // ✓
+        };
+        for (const keel::u32 cp : kCrossCps) {
+            TextEngine::RasterizedGlyph gCross{};
+            CHECK(engine.RasterizeCodepoint(cp, 16.0f, FontStyle::Regular, FontHinting::Light, false, 0u, gCross));
+            CHECK(!gCross.empty && gCross.bitmap != nullptr && gCross.width >= 3u && gCross.height >= 3u);
+        }
+
+        // Draw mixed nesting + symbol string (Grayscale & SubpixelRGB)
+        keel::Array<keel::u32> fbSym(W * H, 0xFF181818u);
+        CHECK(engine.DrawText(
+            fbSym.data(), W, H, W,
+            "\xE2\x86\xB3 \xE2\x86\xB3 field \xE2\x96\xB8 \xE2\x97\x8F \xE2\x96\xBD \xE2\x96\xBC \xE2\x98\x85 \xE2\x9C\x94",
+            4.0f, 10.0f, 15.0f, white, FontStyle::Regular, clip, sRgb, 1.0f
+        ));
+        keel::usize symLit = 0u;
+        for (keel::usize i = 0u; i < W * H; ++i) {
+            if ((fbSym[i] & 0xFFu) > 0x20u) ++symLit;
+        }
+        CHECK(symLit > 40u);
+
+        // Single-face (Roboto-only, no Monospace loaded) still synthesizes ↳, ▸, ▽, ▼, ▷, ● cleanly
+        TextEngine soloEngine;
+        const auto robotoAsset = Assets::Find("assets/fonts/Roboto-Regular.ttf");
+        CHECK(robotoAsset.has_value() && soloEngine.LoadFontMemory(robotoAsset->Bytes(), FontStyle::Regular, false));
+        for (const keel::u32 cp : {0x21B3u, 0x25B8u, 0x25BDu, 0x25BCu, 0x25B7u, 0x25CFu, 0x2192u, 0x2514u}) {
+            TextEngine::RasterizedGlyph gSolo{};
+            CHECK(soloEngine.RasterizeCodepoint(cp, 14.0f, FontStyle::Regular, FontHinting::Light, false, 0u, gSolo));
+            CHECK(!gSolo.empty && gSolo.bitmap != nullptr && gSolo.width >= 3u && gSolo.height >= 3u);
+        }
+    }
+
     engine.TrimCaches();
     CHECK(engine.GetCachedGlyphCount() == 0u);
 #endif

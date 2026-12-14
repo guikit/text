@@ -7,6 +7,7 @@
 #include "guikit/core/assets.hpp"
 #include "keel/math.h"
 #include "keel/utf8.h"
+#include "synthetic_glyphs.hpp"
 
 namespace guikit {
 
@@ -167,6 +168,28 @@ bool TextEngine::ResolveCodepointFace(
             outGlyphIndex = fbIdx;
             return true;
         }
+    }
+    const keel::usize crossIdx = (primary.slotIndex == StyleToSlot(FontStyle::Monospace))
+        ? StyleToSlot(FontStyle::Regular)
+        : StyleToSlot(FontStyle::Monospace);
+    if (m_faces[crossIdx].face != nullptr) {
+        const keel::u32 crossGlyph = FT_Get_Char_Index(AsFace(m_faces[crossIdx].face), codepoint);
+        if (crossGlyph != 0u) {
+            outFace.slot = &m_faces[crossIdx];
+            outFace.slotIndex = keel::as<keel::u8>(crossIdx);
+            outFace.synthBold = primary.synthBold;
+            outFace.synthItalic = primary.synthItalic;
+            outGlyphIndex = crossGlyph;
+            return true;
+        }
+    }
+    if (detail::HasSyntheticGlyph(codepoint)) {
+        outFace.slot = nullptr;
+        outFace.slotIndex = detail::kSyntheticGlyphSlotIndex;
+        outFace.synthBold = primary.synthBold;
+        outFace.synthItalic = primary.synthItalic;
+        outGlyphIndex = codepoint;
+        return true;
     }
     return false;
 }
@@ -351,8 +374,10 @@ bool TextEngine::RasterizeCodepoint(
     ResolvedFace glyphFace{};
     keel::u32 glyphIdx = 0u;
     keel::discard(ResolveCodepointFace(codepoint, rf, glyphFace, glyphIdx));
-    if (!glyphFace.slot || !EnsureFaceSize(*glyphFace.slot, sizeQ4)) {
-        return false;
+    if (glyphFace.slotIndex != detail::kSyntheticGlyphSlotIndex) {
+        if (!glyphFace.slot || !EnsureFaceSize(*glyphFace.slot, sizeQ4)) {
+            return false;
+        }
     }
     const GlyphEntry& g = ResolveGlyph(glyphFace, glyphIdx, sizeQ4, hinting, subpixel, phase);
     outGlyph.bitmap = g.bitmap.empty() ? nullptr : g.bitmap.data();
@@ -462,7 +487,13 @@ const TextEngine::GlyphEntry& TextEngine::ResolveGlyph(
     entry.isSubpixel = subpixel;
     entry.empty = true;
 
-    if (rf.slot && EnsureFaceSize(*rf.slot, sizeQ4)) {
+    if (rf.slotIndex == detail::kSyntheticGlyphSlotIndex) {
+        const keel::f32 fontSizePx = keel::as<keel::f32>(sizeQ4) * 0.25f;
+        const keel::f32 phaseShiftPx = keel::as<keel::f32>(effPhase) * 0.25f;
+        detail::RasterizeSyntheticGlyph(
+            glyphIndex, fontSizePx, subpixel, phaseShiftPx, rf.synthBold, rf.synthItalic, entry
+        );
+    } else if (rf.slot && EnsureFaceSize(*rf.slot, sizeQ4)) {
         FT_Face face = AsFace(rf.slot->face);
 
         FT_Matrix mat{0x10000L, 0L, 0L, 0x10000L};
@@ -616,6 +647,14 @@ Vec2 TextEngine::MeasureText(
         ResolvedFace glyphFace{};
         keel::u32 glyphIdx = 0u;
         keel::discard(ResolveCodepointFace(cp, rf, glyphFace, glyphIdx));
+        if (glyphFace.slotIndex == detail::kSyntheticGlyphSlotIndex) {
+            totalAdvance += detail::MeasureSyntheticGlyphAdvancePx(
+                glyphIdx, keel::as<keel::f32>(sizeQ4) * 0.25f, glyphFace.synthBold
+            );
+            prevGlyph = 0u;
+            prevSlotIndex = detail::kSyntheticGlyphSlotIndex;
+            continue;
+        }
         keel::discard(EnsureFaceSize(*glyphFace.slot, sizeQ4));
         FT_Face activeFace = AsFace(glyphFace.slot->face);
         if (glyphFace.slotIndex == prevSlotIndex && FT_HAS_KERNING(activeFace) != 0 && prevGlyph != 0u && glyphIdx != 0u) {
@@ -700,12 +739,14 @@ bool TextEngine::DrawText(
         ResolvedFace glyphFace{};
         keel::u32 glyphIdx = 0u;
         keel::discard(ResolveCodepointFace(cp, rf, glyphFace, glyphIdx));
-        keel::discard(EnsureFaceSize(*glyphFace.slot, sizeQ4));
-        FT_Face activeFace = AsFace(glyphFace.slot->face);
-        if (glyphFace.slotIndex == prevSlotIndex && FT_HAS_KERNING(activeFace) != 0 && prevGlyph != 0u && glyphIdx != 0u) {
-            FT_Vector kern{};
-            if (FT_Get_Kerning(activeFace, prevGlyph, glyphIdx, kernMode, &kern) == 0) {
-                penX += keel::as<keel::f32>(kern.x) / 64.0f;
+        if (glyphFace.slotIndex != detail::kSyntheticGlyphSlotIndex) {
+            keel::discard(EnsureFaceSize(*glyphFace.slot, sizeQ4));
+            FT_Face activeFace = AsFace(glyphFace.slot->face);
+            if (glyphFace.slotIndex == prevSlotIndex && FT_HAS_KERNING(activeFace) != 0 && prevGlyph != 0u && glyphIdx != 0u) {
+                FT_Vector kern{};
+                if (FT_Get_Kerning(activeFace, prevGlyph, glyphIdx, kernMode, &kern) == 0) {
+                    penX += keel::as<keel::f32>(kern.x) / 64.0f;
+                }
             }
         }
 

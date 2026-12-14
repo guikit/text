@@ -4,6 +4,7 @@
 #include "keel/font.h"
 #include "keel/math.h"
 #include "keel/utf8.h"
+#include "synthetic_glyphs.hpp"
 
 namespace guikit {
 
@@ -145,6 +146,28 @@ bool TextEngine::ResolveCodepointFace(
             outGlyphIndex = fbIdx;
             return true;
         }
+    }
+    const keel::usize crossIdx = (primary.slotIndex == StyleToSlot(FontStyle::Monospace))
+        ? StyleToSlot(FontStyle::Regular)
+        : StyleToSlot(FontStyle::Monospace);
+    if (m_faces[crossIdx].face != nullptr) {
+        const keel::u32 crossGlyph = m_faces[crossIdx].face->face.glyph_index(codepoint);
+        if (crossGlyph != 0u) {
+            outFace.slot = &m_faces[crossIdx];
+            outFace.slotIndex = keel::as<keel::u8>(crossIdx);
+            outFace.synthBold = primary.synthBold;
+            outFace.synthItalic = primary.synthItalic;
+            outGlyphIndex = crossGlyph;
+            return true;
+        }
+    }
+    if (detail::HasSyntheticGlyph(codepoint)) {
+        outFace.slot = nullptr;
+        outFace.slotIndex = detail::kSyntheticGlyphSlotIndex;
+        outFace.synthBold = primary.synthBold;
+        outFace.synthItalic = primary.synthItalic;
+        outGlyphIndex = codepoint;
+        return true;
     }
     return false;
 }
@@ -321,8 +344,10 @@ bool TextEngine::RasterizeCodepoint(
     ResolvedFace glyphFace{};
     keel::u32 glyphIdx = 0u;
     keel::discard(ResolveCodepointFace(codepoint, rf, glyphFace, glyphIdx));
-    if (!glyphFace.slot || !EnsureFaceSize(*glyphFace.slot, sizeQ4)) {
-        return false;
+    if (glyphFace.slotIndex != detail::kSyntheticGlyphSlotIndex) {
+        if (!glyphFace.slot || !EnsureFaceSize(*glyphFace.slot, sizeQ4)) {
+            return false;
+        }
     }
     const GlyphEntry& g = ResolveGlyph(glyphFace, glyphIdx, sizeQ4, hinting, subpixel, phase);
     outGlyph.bitmap = g.bitmap.empty() ? nullptr : g.bitmap.data();
@@ -426,7 +451,15 @@ const TextEngine::GlyphEntry& TextEngine::ResolveGlyph(
     entry.isSubpixel = subpixel;
     entry.empty = true;
 
-    if (rf.slot && EnsureFaceSize(*rf.slot, sizeQ4)) {
+    if (rf.slotIndex == detail::kSyntheticGlyphSlotIndex) {
+        const keel::f32 fontSizePx = keel::as<keel::f32>(sizeQ4) * 0.25f;
+        const keel::f32 phaseShiftPx = subpixel
+            ? (keel::as<keel::f32>(effPhase) * (1.0f / 3.0f))
+            : (keel::as<keel::f32>(effPhase) * 0.25f);
+        detail::RasterizeSyntheticGlyph(
+            glyphIndex, fontSizePx, subpixel, phaseShiftPx, rf.synthBold, rf.synthItalic, entry
+        );
+    } else if (rf.slot && EnsureFaceSize(*rf.slot, sizeQ4)) {
         const keel::font::FontFace* face = &rf.slot->face->face;
         const keel::f32 fontSizePx = keel::as<keel::f32>(sizeQ4) * 0.25f;
         const keel::font::RasterOptions rOpts{
@@ -534,6 +567,12 @@ Vec2 TextEngine::MeasureText(
         ResolvedFace glyphFace{};
         keel::u32 glyphIdx = 0u;
         keel::discard(ResolveCodepointFace(cp, rf, glyphFace, glyphIdx));
+        if (glyphFace.slotIndex == detail::kSyntheticGlyphSlotIndex) {
+            totalAdvance += detail::MeasureSyntheticGlyphAdvancePx(glyphIdx, qSizePx, glyphFace.synthBold);
+            prevGlyph = 0u;
+            prevSlotIndex = detail::kSyntheticGlyphSlotIndex;
+            continue;
+        }
         const keel::font::FontFace* activeFace = &glyphFace.slot->face->face;
         if (glyphFace.slotIndex == prevSlotIndex && activeFace->has_kerning() && prevGlyph != 0u && glyphIdx != 0u) {
             totalAdvance += activeFace->kerning_px(prevGlyph, glyphIdx, scaledFontSizePx, kHint);
@@ -615,13 +654,15 @@ bool TextEngine::DrawText(
         ResolvedFace glyphFace{};
         keel::u32 glyphIdx = 0u;
         keel::discard(ResolveCodepointFace(cp, rf, glyphFace, glyphIdx));
-        keel::discard(EnsureFaceSize(*glyphFace.slot, sizeQ4));
-        const keel::font::FontFace* activeFace = &glyphFace.slot->face->face;
-        if (glyphFace.slotIndex == prevSlotIndex && activeFace->has_kerning() && prevGlyph != 0u && glyphIdx != 0u) {
-            const keel::i32 kernUnits = activeFace->kerning_units(prevGlyph, glyphIdx);
-            if (kernUnits != 0 && activeFace->units_per_em() > 0u) {
-                const keel::f32 kPx = keel::as<keel::f32>(kernUnits) * (scaledFontSizePx / keel::as<keel::f32>(activeFace->units_per_em()));
-                penX += subPhase ? kPx : keel::round(kPx);
+        if (glyphFace.slotIndex != detail::kSyntheticGlyphSlotIndex) {
+            keel::discard(EnsureFaceSize(*glyphFace.slot, sizeQ4));
+            const keel::font::FontFace* activeFace = &glyphFace.slot->face->face;
+            if (glyphFace.slotIndex == prevSlotIndex && activeFace->has_kerning() && prevGlyph != 0u && glyphIdx != 0u) {
+                const keel::i32 kernUnits = activeFace->kerning_units(prevGlyph, glyphIdx);
+                if (kernUnits != 0 && activeFace->units_per_em() > 0u) {
+                    const keel::f32 kPx = keel::as<keel::f32>(kernUnits) * (scaledFontSizePx / keel::as<keel::f32>(activeFace->units_per_em()));
+                    penX += subPhase ? kPx : keel::round(kPx);
+                }
             }
         }
 
