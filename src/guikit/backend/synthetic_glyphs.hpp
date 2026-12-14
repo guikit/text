@@ -209,14 +209,14 @@ namespace synth {
     };
     keel::f32 vx[10];
     keel::f32 vy[10];
-    for (int i = 0; i < 10; ++i) {
-        const keel::f32 r = ((i & 1) == 0) ? rOuter : rInner;
+    for (keel::usize i = 0u; i < 10u; ++i) {
+        const keel::f32 r = ((i & 1u) == 0u) ? rOuter : rInner;
         vx[i] = cx + kCos[i] * r;
         vy[i] = cy + kSin[i] * r;
     }
     keel::f32 minD = 1e9f;
     bool inside = false;
-    for (int i = 0, j = 9; i < 10; j = i++) {
+    for (keel::usize i = 0u, j = 9u; i < 10u; j = i++) {
         const keel::f32 d = SdSegment(px, py, vx[j], vy[j], vx[i], vy[i]);
         if (d < minD) minD = d;
         const bool cond = ((vy[i] > py) != (vy[j] > py)) &&
@@ -251,14 +251,7 @@ namespace synth {
             return d - sw;
         }
         case 0x21B2u: { // ↲ Downwards arrow with tip leftwards
-            const keel::f32 x0 = adv - 0.17f, x1 = adv - 0.61f;
-            const keel::f32 yTop = 0.67f, yMid = 0.23f;
-            const keel::f32 h = 0.165f;
-            keel::f32 d = SdSegment(x, y, x0, yTop, x0, yMid);
-            d = keel::min(d, SdSegment(x, y, x0, yMid, x1, yMid));
-            d = keel::min(d, SdSegment(x, y, x1 + h, yMid + h, x1, yMid));
-            d = keel::min(d, SdSegment(x, y, x1 + h, yMid - h, x1, yMid));
-            return d - sw;
+            return EvalSyntheticGlyphSdf(0x21B3u, adv - x, y, sw);
         }
         case 0x21B1u: { // ↱ Upwards arrow with tip rightwards
             const keel::f32 x0 = 0.17f, x1 = 0.61f;
@@ -271,14 +264,7 @@ namespace synth {
             return d - sw;
         }
         case 0x21B0u: { // ↰ Upwards arrow with tip leftwards
-            const keel::f32 x0 = adv - 0.17f, x1 = adv - 0.61f;
-            const keel::f32 yBot = 0.06f, yTop = 0.50f;
-            const keel::f32 h = 0.165f;
-            keel::f32 d = SdSegment(x, y, x0, yBot, x0, yTop);
-            d = keel::min(d, SdSegment(x, y, x0, yTop, x1, yTop));
-            d = keel::min(d, SdSegment(x, y, x1 + h, yTop + h, x1, yTop));
-            d = keel::min(d, SdSegment(x, y, x1 + h, yTop - h, x1, yTop));
-            return d - sw;
+            return EvalSyntheticGlyphSdf(0x21B1u, adv - x, y, sw);
         }
         case 0x21B5u:   // ↵
         case 0x23CEu: { // ⏎ Return arrow
@@ -472,8 +458,8 @@ namespace synth {
         }
         case 0x2139u: { // ℹ
             const keel::f32 ring = keel::abs(SdCircle(x, y, cx, cy, 0.28f)) - sw * 0.85f;
-            const keel::f32 stem = SdSegment(x, y, cx, cy - 0.13f, cx, cy + 0.03f) - sw * 1.05f;
-            const keel::f32 dot = SdCircle(x, y, cx, cy + 0.13f, sw * 1.10f);
+            const keel::f32 stem = SdSegment(x, y, cx, cy - 0.15f, cx, cy - 0.01f) - sw * 1.00f;
+            const keel::f32 dot = SdCircle(x, y, cx, cy + 0.14f, sw * 1.05f);
             return keel::min(ring, keel::min(stem, dot));
         }
 
@@ -540,9 +526,9 @@ namespace synth {
 ) noexcept {
     static constexpr keel::f32 kOffsets[4] = {-0.375f, -0.125f, 0.125f, 0.375f};
     keel::f32 cov = 0.0f;
-    for (int sy = 0; sy < 4; ++sy) {
+    for (keel::usize sy = 0u; sy < 4u; ++sy) {
         const keel::f32 gy = (pxCenterYUp + kOffsets[sy]) * invEm;
-        for (int sx = 0; sx < 4; ++sx) {
+        for (keel::usize sx = 0u; sx < 4u; ++sx) {
             keel::f32 gx = (pxCenterX + kOffsets[sx]) * invEm;
             if (synthItalic) {
                 gx -= 0.18f * gy;
@@ -566,9 +552,9 @@ namespace synth {
     static constexpr keel::f32 kYOffsets[4] = {-0.375f, -0.125f, 0.125f, 0.375f};
     static constexpr keel::f32 kXOffsets[2] = {-0.0833333f, 0.0833333f};
     keel::f32 cov = 0.0f;
-    for (int sy = 0; sy < 4; ++sy) {
+    for (keel::usize sy = 0u; sy < 4u; ++sy) {
         const keel::f32 gy = (pxCenterYUp + kYOffsets[sy]) * invEm;
-        for (int sx = 0; sx < 2; ++sx) {
+        for (keel::usize sx = 0u; sx < 2u; ++sx) {
             keel::f32 gx = (subCenterX + kXOffsets[sx]) * invEm;
             if (synthItalic) {
                 gx -= 0.18f * gy;
@@ -619,7 +605,7 @@ inline void RasterizeSyntheticGlyph(
 
     const keel::i32 w = maxX - minX;
     const keel::i32 h = maxYUp - minYUp;
-    if (w <= 0 || h <= 0 || w > 512 || h > 512) {
+    if (w <= 0 || h <= 0 || w > 1024 || h > 1024) {
         return;
     }
 

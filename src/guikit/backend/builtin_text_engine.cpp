@@ -4,7 +4,7 @@
 #include "keel/font.h"
 #include "keel/math.h"
 #include "keel/utf8.h"
-#include "synthetic_glyphs.hpp"
+#include "text_fallback.hpp"
 
 namespace guikit {
 
@@ -124,52 +124,19 @@ bool TextEngine::ResolveCodepointFace(
     ResolvedFace& outFace,
     keel::u32& outGlyphIndex
 ) noexcept {
-    outFace = primary;
-    outGlyphIndex = 0u;
-    if (!primary.slot || !primary.slot->face) {
-        return false;
-    }
-    const keel::u32 primaryIdx = primary.slot->face->face.glyph_index(codepoint);
-    if (primaryIdx != 0u) {
-        outGlyphIndex = primaryIdx;
-        return true;
-    }
-    for (keel::usize i = 0; i < m_fallbackFaces.size(); ++i) {
-        FaceSlot& fb = m_fallbackFaces[i];
-        if (!fb.face) continue;
-        const keel::u32 fbIdx = fb.face->face.glyph_index(codepoint);
-        if (fbIdx != 0u) {
-            outFace.slot = &fb;
-            outFace.slotIndex = keel::as<keel::u8>(kFontStyleCount + i);
-            outFace.synthBold = primary.synthBold;
-            outFace.synthItalic = primary.synthItalic;
-            outGlyphIndex = fbIdx;
-            return true;
-        }
-    }
-    const keel::usize crossIdx = (primary.slotIndex == StyleToSlot(FontStyle::Monospace))
-        ? StyleToSlot(FontStyle::Regular)
-        : StyleToSlot(FontStyle::Monospace);
-    if (m_faces[crossIdx].face != nullptr) {
-        const keel::u32 crossGlyph = m_faces[crossIdx].face->face.glyph_index(codepoint);
-        if (crossGlyph != 0u) {
-            outFace.slot = &m_faces[crossIdx];
-            outFace.slotIndex = keel::as<keel::u8>(crossIdx);
-            outFace.synthBold = primary.synthBold;
-            outFace.synthItalic = primary.synthItalic;
-            outGlyphIndex = crossGlyph;
-            return true;
-        }
-    }
-    if (detail::HasSyntheticGlyph(codepoint)) {
-        outFace.slot = nullptr;
-        outFace.slotIndex = detail::kSyntheticGlyphSlotIndex;
-        outFace.synthBold = primary.synthBold;
-        outFace.synthItalic = primary.synthItalic;
-        outGlyphIndex = codepoint;
-        return true;
-    }
-    return false;
+    static_assert(kFontStyleCount + kMaxFallbackFonts < keel::as<keel::usize>(detail::kSyntheticGlyphSlotIndex));
+    return detail::ResolveCodepointWithFallback(
+        codepoint,
+        primary,
+        m_faces.data(),
+        kFontStyleCount,
+        m_fallbackFaces,
+        [](const FaceSlot& slot, keel::u32 cp) noexcept -> keel::u32 {
+            return slot.face->face.glyph_index(cp);
+        },
+        outFace,
+        outGlyphIndex
+    );
 }
 
 bool TextEngine::LoadFontMemory(keel::ArrayRef<keel::u8> data, FontStyle style, bool copyData) {
@@ -434,11 +401,14 @@ const TextEngine::GlyphEntry& TextEngine::ResolveGlyph(
     keel::u8 phase
 ) {
     const keel::u8 effPhase = UsesSubpixelPhase(hinting) ? keel::as<keel::u8>(phase & 0x03u) : 0u;
+    const FontHinting keyHinting = (rf.slotIndex == detail::kSyntheticGlyphSlotIndex)
+        ? FontHinting::None
+        : hinting;
     const GlyphKey key{
         .glyphIndex = glyphIndex,
         .sizeQ4 = sizeQ4,
         .slotIndex = rf.slotIndex,
-        .flags = PackGlyphFlags(hinting, subpixel, effPhase, rf.synthBold, rf.synthItalic)
+        .flags = PackGlyphFlags(keyHinting, subpixel, effPhase, rf.synthBold, rf.synthItalic)
     };
 
     if (const keel::u32* idxPtr = m_glyphMap.get(key)) {

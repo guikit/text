@@ -404,6 +404,36 @@ int main() {
             CHECK(soloEngine.RasterizeCodepoint(cp, 14.0f, FontStyle::Regular, FontHinting::Light, false, 0u, gSolo));
             CHECK(!gSolo.empty && gSolo.bitmap != nullptr && gSolo.width >= 3u && gSolo.height >= 3u);
         }
+
+        // Dedicated Bold/Italic face loaded directly (primary.synthBold == false) must still preserve
+        // Bold weight and Italic slant across cross-style Monospace and synthetic SDF fallback!
+        TextEngine multiSlotEngine;
+        const auto monoAsset = Assets::Find("assets/fonts/JetBrainsMono-Regular.ttf");
+        CHECK(robotoAsset.has_value() && monoAsset.has_value());
+        CHECK(multiSlotEngine.LoadFontMemory(robotoAsset->Bytes(), FontStyle::Regular, false));
+        CHECK(multiSlotEngine.LoadFontMemory(robotoAsset->Bytes(), FontStyle::Bold, false));
+        CHECK(multiSlotEngine.LoadFontMemory(robotoAsset->Bytes(), FontStyle::Italic, false));
+        CHECK(multiSlotEngine.LoadFontMemory(monoAsset->Bytes(), FontStyle::Monospace, false));
+
+        TextEngine::RasterizedGlyph gRegSynth{}, gBoldSynth{};
+        CHECK(multiSlotEngine.RasterizeCodepoint(0x21B3u, 16.0f, FontStyle::Regular, FontHinting::Light, false, 0u, gRegSynth));
+        CHECK(multiSlotEngine.RasterizeCodepoint(0x21B3u, 16.0f, FontStyle::Bold, FontHinting::Light, false, 0u, gBoldSynth));
+        CHECK(!gBoldSynth.empty && gBoldSynth.advancePx > gRegSynth.advancePx + 0.2f);
+        const Vec2 boldSynthMeasured = multiSlotEngine.MeasureText("\xE2\x86\xB3", 16.0f, FontStyle::Bold, FontHinting::Light);
+        CHECK_NEAR(boldSynthMeasured.x, gBoldSynth.advancePx, 0.01f);
+
+        TextEngine::RasterizedGlyph gRegCross{}, gBoldCross{};
+        CHECK(multiSlotEngine.RasterizeCodepoint(0x25B8u, 16.0f, FontStyle::Regular, FontHinting::Light, false, 0u, gRegCross));
+        CHECK(multiSlotEngine.RasterizeCodepoint(0x25B8u, 16.0f, FontStyle::Bold, FontHinting::Light, false, 0u, gBoldCross));
+        CHECK(!gBoldCross.empty && gBoldCross.advancePx > gRegCross.advancePx + 0.1f);
+
+        // Synthetic glyphs share LRU cache across Hinting modes when phase == 0
+        multiSlotEngine.TrimCaches();
+        TextEngine::RasterizedGlyph gHintA{}, gHintB{};
+        CHECK(multiSlotEngine.RasterizeCodepoint(0x21B3u, 16.0f, FontStyle::Regular, FontHinting::Light, false, 0u, gHintA));
+        const keel::usize cacheAfterA = multiSlotEngine.GetCachedGlyphCount();
+        CHECK(multiSlotEngine.RasterizeCodepoint(0x21B3u, 16.0f, FontStyle::Regular, FontHinting::Normal, false, 0u, gHintB));
+        CHECK(multiSlotEngine.GetCachedGlyphCount() == cacheAfterA);
     }
 
     engine.TrimCaches();

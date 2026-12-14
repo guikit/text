@@ -102,6 +102,8 @@ if (GUIKIT_TEXT_FREETYPE_ENABLED)
     message(STATUS "GuiKit Text: using optional FreeType backend")
     add_library(guikit_text STATIC
         src/guikit/backend/freetype_text_engine.cpp
+        src/guikit/backend/synthetic_glyphs.hpp
+        src/guikit/backend/text_fallback.hpp
     )
     add_library(guikit::text ALIAS guikit_text)
     add_library(guikit::text_freetype ALIAS guikit_text)
@@ -135,6 +137,8 @@ else()
 
     add_library(guikit_text STATIC
         src/guikit/backend/builtin_text_engine.cpp
+        src/guikit/backend/synthetic_glyphs.hpp
+        src/guikit/backend/text_fallback.hpp
     )
     add_library(guikit::text ALIAS guikit_text)
     set_target_properties(guikit_text PROPERTIES EXPORT_NAME text)
